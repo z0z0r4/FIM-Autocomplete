@@ -135,4 +135,40 @@ describe("status bar completion stats", () => {
     stats.record(outcome(), "accepted");
     expect(h.item.text).toBe("$(check) FIM");
   });
+
+  it("shows API requests and server-reported tokens in the tooltip without expanding the label", () => {
+    stats.recordApiRequest({
+      model: "deepseek/deepseek-coder",
+      status: "success",
+      usage: {
+        promptTokens: 1200,
+        completionTokens: 100,
+        promptTokensDetails: { cachedTokens: 400 },
+      },
+    });
+    stats.recordApiRequest({
+      model: "deepseek/deepseek-coder",
+      status: "cancelled",
+    });
+
+    expect(h.item.text).toBe("$(check) FIM");
+    expect(h.item.tooltip).toContain(
+      "2 API request(s) (1 ok, 1 cancelled, 0 err)",
+    );
+    expect(h.item.tooltip).toContain(
+      "1.3k tokens (1.2k in, 100 out; 400 cached) [1/2]",
+    );
+  });
+
+  it("omits token line in tooltip when provider reports no usage", () => {
+    stats.recordApiRequest({
+      model: "ollama/mellum",
+      status: "success",
+    });
+
+    expect(h.item.tooltip).toContain(
+      "1 API request(s) (1 ok, 0 cancelled, 0 err)",
+    );
+    expect(h.item.tooltip).not.toContain("tokens");
+  });
 });

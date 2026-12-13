@@ -57,7 +57,13 @@ class Moonshot extends OpenAI {
       signal,
     });
     for await (const chunk of streamSse(resp)) {
-      yield chunk.choices[0].delta.content;
+      if (chunk.usage) {
+        this.recordUsage(chunk.usage);
+      }
+      const content = chunk.choices?.[0]?.delta?.content;
+      if (content !== undefined) {
+        yield content;
+      }
     }
   }
 }

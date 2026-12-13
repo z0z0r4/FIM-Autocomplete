@@ -43,9 +43,10 @@ export class DeepSeekApi extends OpenAIApi {
     });
     for await (const chunk of streamSse(resp as any)) {
       yield chatChunk({
-        content: chunk.choices[0].text,
+        content: chunk.choices?.[0]?.text ?? "",
         finish_reason: chunk.finish_reason,
         model: body.model,
+        usage: chunk.usage,
       });
     }
   }

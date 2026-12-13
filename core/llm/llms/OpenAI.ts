@@ -430,6 +430,9 @@ class OpenAI extends BaseLLM {
       signal,
       options,
     )) {
+      if (chunk.role === "assistant" && chunk.usage) {
+        this.recordUsage(chunk.usage);
+      }
       yield renderChatMessage(chunk);
     }
   }
@@ -506,6 +509,9 @@ class OpenAI extends BaseLLM {
     });
 
     for await (const value of streamSse(response)) {
+      if (value.usage) {
+        this.recordUsage(value.usage);
+      }
       if (value.choices?.[0]?.text && value.finish_reason !== "eos") {
         yield value.choices[0].text;
       }
@@ -683,7 +689,13 @@ class OpenAI extends BaseLLM {
       signal,
     });
     for await (const chunk of streamSse(resp)) {
-      yield chunk.choices[0].delta.content;
+      if (chunk.usage) {
+        this.recordUsage(chunk.usage);
+      }
+      const content = chunk.choices?.[0]?.delta?.content;
+      if (content !== undefined) {
+        yield content;
+      }
     }
   }
 

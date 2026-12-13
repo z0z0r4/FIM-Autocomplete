@@ -88,4 +88,123 @@ describe("AutocompleteStats", () => {
     expect(serialized).not.toContain("SECRET");
     expect(serialized).not.toContain("secret/path");
   });
+
+  it("tracks API requests and server-reported token usage without estimating missing usage", () => {
+    const stats = new AutocompleteStats();
+    stats.recordApiRequest({
+      model: "deepseek/deepseek-coder",
+      status: "success",
+      usage: {
+        promptTokens: 1000,
+        completionTokens: 100,
+        promptTokensDetails: { cachedTokens: 400 },
+      },
+    });
+    stats.recordApiRequest({
+      model: "deepseek/deepseek-coder",
+      status: "success",
+      usage: {
+        promptTokens: 600,
+        completionTokens: 50,
+      },
+    });
+    // Provider did not return usage (e.g. cancelled or unsupported): must not be estimated
+    stats.recordApiRequest({
+      model: "deepseek/deepseek-coder",
+      status: "cancelled",
+    });
+    stats.recordApiRequest({
+      model: "deepseek/deepseek-coder",
+      status: "error",
+    });
+
+    const s = stats.summarize();
+    expect(s.api).toEqual({
+      requests: 4,
+      requestsSucceeded: 2,
+      requestsCancelled: 1,
+      requestsErrored: 1,
+      requestsWithUsage: 2,
+      promptTokens: 1600,
+      completionTokens: 150,
+      totalTokens: 1750,
+      cachedPromptTokens: 400,
+      meanPromptTokens: 800,
+      meanCompletionTokens: 75,
+    });
+    expect(s.byModel).toHaveLength(1);
+    expect(s.byModel[0]).toMatchObject({
+      model: "deepseek/deepseek-coder",
+      shown: 0,
+      requests: 4,
+      requestsSucceeded: 2,
+      requestsCancelled: 1,
+      requestsErrored: 1,
+      requestsWithUsage: 2,
+      promptTokens: 1600,
+      completionTokens: 150,
+      cachedPromptTokens: 400,
+    });
+  });
+
+  it("captures LLM interactions via createLlmLogger", () => {
+    const stats = new AutocompleteStats();
+    const logger = stats.createLlmLogger();
+
+    const okLog = logger.createInteractionLog();
+    okLog.logItem({
+      kind: "startFim",
+      prefix: "a",
+      suffix: "b",
+      options: { model: "codestral" } as any,
+      provider: "mistral",
+    });
+    okLog.logItem({
+      kind: "success",
+      promptTokens: 999, // local estimate from BaseLLM: must be ignored
+      generatedTokens: 88,
+      thinkingTokens: 0,
+      usage: { promptTokens: 500, completionTokens: 40 },
+    });
+
+    const noUsageLog = logger.createInteractionLog();
+    noUsageLog.logItem({
+      kind: "startComplete",
+      prompt: "x",
+      options: { model: "codestral" } as any,
+      provider: "mistral",
+    });
+    noUsageLog.logItem({
+      kind: "cancel",
+      promptTokens: 999, // local estimate: must be ignored when usage is undefined
+      generatedTokens: 12,
+      thinkingTokens: 0,
+      usage: undefined,
+    });
+
+    const s = stats.summarize();
+    expect(s.api.requests).toBe(2);
+    expect(s.api.requestsSucceeded).toBe(1);
+    expect(s.api.requestsCancelled).toBe(1);
+    expect(s.api.requestsWithUsage).toBe(1);
+    expect(s.api.promptTokens).toBe(500);
+    expect(s.api.completionTokens).toBe(40);
+  });
+
+  it("clears both completion records and API counters", () => {
+    const stats = new AutocompleteStats();
+    stats.record(outcome(), "accepted");
+    stats.recordApiRequest({
+      model: "ollama/granite4.1:3b",
+      status: "success",
+      usage: { promptTokens: 100, completionTokens: 10 },
+    });
+    stats.clear();
+
+    const s = stats.summarize();
+    expect(s.shown).toBe(0);
+    expect(s.api.requests).toBe(0);
+    expect(s.api.totalTokens).toBe(0);
+    expect(s.byModel).toHaveLength(0);
+  });
 });

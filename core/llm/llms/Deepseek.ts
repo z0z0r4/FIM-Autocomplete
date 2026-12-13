@@ -49,7 +49,13 @@ class Deepseek extends OpenAI {
       signal,
     });
     for await (const chunk of streamSse(resp)) {
-      yield chunk.choices[0].text;
+      if (chunk.usage) {
+        this.recordUsage(chunk.usage);
+      }
+      const text = chunk.choices?.[0]?.text;
+      if (text !== undefined) {
+        yield text;
+      }
     }
   }
 }

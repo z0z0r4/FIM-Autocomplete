@@ -220,7 +220,7 @@ export class OpenAIApi implements BaseLlmApi {
       signal,
     });
     for await (const chunk of streamSse(resp as any)) {
-      if (chunk.choices && chunk.choices.length > 0) {
+      if ((chunk.choices && chunk.choices.length > 0) || chunk.usage) {
         yield chunk;
       }
     }

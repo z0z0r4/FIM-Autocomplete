@@ -64,6 +64,7 @@ import {
   toCompleteBody,
   toFimBody,
 } from "./openaiTypeConverters.js";
+import { extractUsage } from "./utils/extractUsage.js";
 
 export class LLMError extends Error {
   constructor(
@@ -194,6 +195,14 @@ export abstract class BaseLLM implements ILLM {
   toolOverrides?: ToolOverride[];
 
   lastRequestId: string | undefined;
+  protected lastUsage: Usage | undefined;
+
+  protected recordUsage(rawUsage: unknown) {
+    const parsed = extractUsage(rawUsage);
+    if (parsed) {
+      this.lastUsage = parsed;
+    }
+  }
 
   private _llmOptions: LLMOptions;
 
@@ -569,6 +578,7 @@ export abstract class BaseLLM implements ILLM {
     options: LLMFullCompletionOptions = {},
   ): AsyncGenerator<string> {
     this.lastRequestId = undefined;
+    this.lastUsage = undefined;
     const { completionOptions, logEnabled } =
       this._parseCompletionOptions(options);
     const interaction = logEnabled
@@ -591,6 +601,7 @@ export abstract class BaseLLM implements ILLM {
     }
 
     let completion = "";
+    let usage: Usage | undefined = undefined;
     try {
       if (this.shouldUseOpenAIAdapter("streamFim") && this.openaiAdapter) {
         const stream = this.openaiAdapter.fimStream(
@@ -600,6 +611,10 @@ export abstract class BaseLLM implements ILLM {
         for await (const chunk of stream) {
           if (!this.lastRequestId && typeof (chunk as any).id === "string") {
             this.lastRequestId = (chunk as any).id;
+          }
+          const chunkUsage = extractUsage((chunk as any).usage);
+          if (chunkUsage) {
+            usage = chunkUsage;
           }
           const result = fromChatCompletionChunk(chunk);
           if (result) {
@@ -637,7 +652,7 @@ export abstract class BaseLLM implements ILLM {
         completion,
         undefined,
         interaction,
-        undefined,
+        usage ?? this.lastUsage,
       );
     } catch (e) {
       Logger.error(e as Error, {
@@ -653,7 +668,7 @@ export abstract class BaseLLM implements ILLM {
         completion,
         undefined,
         interaction,
-        undefined,
+        usage ?? this.lastUsage,
         e,
       );
       throw e;
@@ -665,7 +680,7 @@ export abstract class BaseLLM implements ILLM {
           completion,
           undefined,
           interaction,
-          undefined,
+          usage ?? this.lastUsage,
           "cancel",
         );
       }
@@ -684,6 +699,7 @@ export abstract class BaseLLM implements ILLM {
     options: LLMFullCompletionOptions = {},
   ) {
     this.lastRequestId = undefined;
+    this.lastUsage = undefined;
     const { completionOptions, logEnabled, raw } =
       this._parseCompletionOptions(options);
     const interaction = logEnabled
@@ -715,6 +731,7 @@ export abstract class BaseLLM implements ILLM {
     }
 
     let completion = "";
+    let usage: Usage | undefined = undefined;
     try {
       if (this.shouldUseOpenAIAdapter("streamComplete") && this.openaiAdapter) {
         if (completionOptions.stream === false) {
@@ -724,6 +741,7 @@ export abstract class BaseLLM implements ILLM {
             signal,
           );
           this.lastRequestId = response.id ?? this.lastRequestId;
+          usage = extractUsage((response as any).usage) ?? usage;
           completion = response.choices[0]?.text ?? "";
           yield completion;
         } else {
@@ -737,6 +755,10 @@ export abstract class BaseLLM implements ILLM {
           )) {
             if (!this.lastRequestId && typeof (chunk as any).id === "string") {
               this.lastRequestId = (chunk as any).id;
+            }
+            const chunkUsage = extractUsage((chunk as any).usage);
+            if (chunkUsage) {
+              usage = chunkUsage;
             }
             const content = chunk.choices[0]?.text ?? "";
             completion += content;
@@ -767,7 +789,7 @@ export abstract class BaseLLM implements ILLM {
         completion,
         undefined,
         interaction,
-        undefined,
+        usage ?? this.lastUsage,
       );
     } catch (e) {
       Logger.error(e as Error, {
@@ -784,7 +806,7 @@ export abstract class BaseLLM implements ILLM {
         completion,
         undefined,
         interaction,
-        undefined,
+        usage ?? this.lastUsage,
         e,
       );
       throw e;
@@ -796,7 +818,7 @@ export abstract class BaseLLM implements ILLM {
           completion,
           undefined,
           interaction,
-          undefined,
+          usage ?? this.lastUsage,
           "cancel",
         );
       }
@@ -817,6 +839,7 @@ export abstract class BaseLLM implements ILLM {
     options: LLMFullCompletionOptions = {},
   ) {
     this.lastRequestId = undefined;
+    this.lastUsage = undefined;
     const { completionOptions, logEnabled, raw } =
       this._parseCompletionOptions(options);
     const interaction = logEnabled

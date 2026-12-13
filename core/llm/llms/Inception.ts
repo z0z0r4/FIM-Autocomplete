@@ -87,7 +87,10 @@ class Inception extends OpenAI {
       signal,
     });
     for await (const chunk of streamSse(resp)) {
-      if (!chunk.choices[0]) {
+      if (chunk.usage) {
+        this.recordUsage(chunk.usage);
+      }
+      if (!chunk.choices?.[0]) {
         continue;
       }
       yield chunk.choices[0].text;

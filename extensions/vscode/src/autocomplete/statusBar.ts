@@ -74,6 +74,16 @@ const statusBarItemTooltip = (status: StatusBarStatus | undefined) => {
 
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 
+const formatCompactTokens = (n: number): string => {
+  if (n >= 1_000_000) {
+    return `${(n / 1_000_000).toFixed(2)}M`;
+  }
+  if (n >= 1_000) {
+    return `${(n / 1_000).toFixed(1)}k`;
+  }
+  return `${n}`;
+};
+
 /** Where the live tally comes from, once a provider has been bound. */
 let statsSource: (() => AutocompleteStatsSummary) | undefined = undefined;
 
@@ -113,17 +123,40 @@ const statsTooltip = (): string => {
     return "";
   }
   const summary = statsSource();
-  if (summary.shown === 0) {
+  const { api } = summary;
+  if (summary.shown === 0 && api.requests === 0) {
     return "";
   }
-  const lines = [
-    "",
-    `${summary.shown} shown, ${summary.accepted} accepted in full, ${summary.partial} in part, ${summary.rejected} dismissed`,
-    `${pct(summary.acceptanceRate)} acceptance, ${pct(summary.cacheHitRate)} from cache`,
-    `${summary.latencyP50}ms median (uncached), ${summary.meanLines.toFixed(1)} line(s) each`,
+  const lines = [""];
+  if (summary.shown > 0) {
+    lines.push(
+      `${summary.shown} shown, ${summary.accepted} accepted in full, ${summary.partial} in part, ${summary.rejected} dismissed`,
+      `${pct(summary.acceptanceRate)} acceptance, ${pct(summary.cacheHitRate)} from cache`,
+      `${summary.latencyP50}ms median (uncached), ${summary.meanLines.toFixed(1)} line(s) each`,
+    );
+  }
+  if (api.requests > 0) {
+    lines.push(
+      `${api.requests} API request(s) (${api.requestsSucceeded} ok, ${api.requestsCancelled} cancelled, ${api.requestsErrored} err)`,
+    );
+    if (api.requestsWithUsage > 0) {
+      const cachedPart =
+        api.cachedPromptTokens > 0
+          ? `; ${formatCompactTokens(api.cachedPromptTokens)} cached`
+          : "";
+      const coveragePart =
+        api.requestsWithUsage < api.requests
+          ? ` [${api.requestsWithUsage}/${api.requests}]`
+          : "";
+      lines.push(
+        `${formatCompactTokens(api.totalTokens)} tokens (${formatCompactTokens(api.promptTokens)} in, ${formatCompactTokens(api.completionTokens)} out${cachedPart})${coveragePart}`,
+      );
+    }
+  }
+  lines.push(
     "",
     "Run FIM: Show Completion Stats for the full breakdown.",
-  ];
+  );
   return lines.join("\n");
 };
 

@@ -39,6 +39,7 @@ export class CompletionProvider {
   private debouncer = new AutocompleteDebouncer();
   private completionStreamer: CompletionStreamer;
   private loggingService = new AutocompleteLoggingService();
+  private llmLogger = this.loggingService.stats.createLlmLogger();
   private contextRetrievalService: ContextRetrievalService;
 
   constructor(
@@ -93,6 +94,10 @@ export class CompletionProvider {
 
     if (llm instanceof OpenAI && llm.providerName !== "openrouter") {
       llm.useLegacyCompletionsEndpoint = true;
+    }
+
+    if (!llm.logger) {
+      llm.logger = this.llmLogger;
     }
 
     return llm;

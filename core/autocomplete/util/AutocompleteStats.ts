@@ -1,4 +1,5 @@
-import { AutocompleteOutcome } from "./types";
+import type { ILLMLogger, Usage } from "../../index";
+import type { AutocompleteOutcome } from "./types";
 
 /**
  * How many completions to remember. Enough to make a rate meaningful over a
@@ -8,6 +9,14 @@ import { AutocompleteOutcome } from "./types";
 const MAX_RECORDS = 500;
 
 export type CompletionVerdict = "accepted" | "partial" | "rejected";
+export type ApiRequestStatus = "success" | "cancelled" | "error";
+
+export interface ApiRequestRecord {
+  model: string;
+  status: ApiRequestStatus;
+  /** Server-reported usage only; omit when the provider did not return usage. */
+  usage?: Usage;
+}
 
 interface CompletionRecord {
   verdict: CompletionVerdict;
@@ -16,6 +25,80 @@ interface CompletionRecord {
   cacheHit: boolean;
   model: string;
   confidence?: number;
+}
+
+interface ApiCounters {
+  requests: number;
+  requestsSucceeded: number;
+  requestsCancelled: number;
+  requestsErrored: number;
+  requestsWithUsage: number;
+  promptTokens: number;
+  completionTokens: number;
+  cachedPromptTokens: number;
+}
+
+function emptyApiCounters(): ApiCounters {
+  return {
+    requests: 0,
+    requestsSucceeded: 0,
+    requestsCancelled: 0,
+    requestsErrored: 0,
+    requestsWithUsage: 0,
+    promptTokens: 0,
+    completionTokens: 0,
+    cachedPromptTokens: 0,
+  };
+}
+
+function addApiRecord(target: ApiCounters, record: ApiRequestRecord) {
+  target.requests++;
+  if (record.status === "success") {
+    target.requestsSucceeded++;
+  } else if (record.status === "cancelled") {
+    target.requestsCancelled++;
+  } else {
+    target.requestsErrored++;
+  }
+
+  if (record.usage) {
+    target.requestsWithUsage++;
+    target.promptTokens += record.usage.promptTokens;
+    target.completionTokens += record.usage.completionTokens;
+    const cached = record.usage.promptTokensDetails?.cachedTokens;
+    if (typeof cached === "number" && cached > 0) {
+      target.cachedPromptTokens += cached;
+    }
+  }
+}
+
+export interface ApiUsageSummary {
+  requests: number;
+  requestsSucceeded: number;
+  requestsCancelled: number;
+  requestsErrored: number;
+  /** Requests for which the server actually returned token usage. */
+  requestsWithUsage: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  cachedPromptTokens: number;
+  meanPromptTokens: number;
+  meanCompletionTokens: number;
+}
+
+export interface ModelStatsSummary {
+  model: string;
+  shown: number;
+  acceptanceRate: number;
+  requests: number;
+  requestsSucceeded: number;
+  requestsCancelled: number;
+  requestsErrored: number;
+  requestsWithUsage: number;
+  promptTokens: number;
+  completionTokens: number;
+  cachedPromptTokens: number;
 }
 
 export interface AutocompleteStatsSummary {
@@ -29,7 +112,8 @@ export interface AutocompleteStatsSummary {
   latencyP50: number;
   latencyP90: number;
   meanLines: number;
-  byModel: Array<{ model: string; shown: number; acceptanceRate: number }>;
+  api: ApiUsageSummary;
+  byModel: ModelStatsSummary[];
 }
 
 function percentile(sorted: number[], p: number): number {
@@ -44,15 +128,17 @@ function percentile(sorted: number[], p: number): number {
 }
 
 /**
- * Local-only record of how completions fared.
+ * Local-only record of how completions fared and what API requests were made.
  *
- * Deliberately nothing more than a bounded in-memory buffer: it holds no
- * prompts, no completion text and no file paths, and nothing here is sent
- * anywhere. The point is to answer "is this model actually helping me" from the
- * user's own session, not to collect anything.
+ * Deliberately nothing more than a bounded in-memory buffer plus session API
+ * counters: it holds no prompts, no completion text and no file paths, and
+ * nothing here is sent anywhere. The point is to answer "is this model actually
+ * helping me" from the user's own session, not to collect anything.
  */
 export class AutocompleteStats {
   private records: CompletionRecord[] = [];
+  private apiTotals: ApiCounters = emptyApiCounters();
+  private apiByModel = new Map<string, ApiCounters>();
   private listeners = new Set<() => void>();
 
   /**
@@ -91,8 +177,59 @@ export class AutocompleteStats {
     this.notify();
   }
 
+  public recordApiRequest(record: ApiRequestRecord) {
+    addApiRecord(this.apiTotals, record);
+    let modelCounters = this.apiByModel.get(record.model);
+    if (!modelCounters) {
+      modelCounters = emptyApiCounters();
+      this.apiByModel.set(record.model, modelCounters);
+    }
+    addApiRecord(modelCounters, record);
+    this.notify();
+  }
+
+  /**
+   * Returns an ILLMLogger that records every underlying LLM request (success,
+   * cancelled, or errored) and any server-reported token usage into this tally.
+   */
+  public createLlmLogger(): ILLMLogger {
+    return {
+      createInteractionLog: () => {
+        let model = "";
+        let recorded = false;
+        return {
+          logItem: (item) => {
+            if (
+              item.kind === "startFim" ||
+              item.kind === "startComplete" ||
+              item.kind === "startChat"
+            ) {
+              model = `${item.provider}/${item.options.model}`;
+            } else if (
+              !recorded &&
+              (item.kind === "success" ||
+                item.kind === "cancel" ||
+                item.kind === "error")
+            ) {
+              recorded = true;
+              const status: ApiRequestStatus =
+                item.kind === "cancel" ? "cancelled" : item.kind;
+              this.recordApiRequest({
+                model: model || "unknown",
+                status,
+                usage: item.usage,
+              });
+            }
+          },
+        };
+      },
+    };
+  }
+
   public clear() {
     this.records = [];
+    this.apiTotals = emptyApiCounters();
+    this.apiByModel.clear();
     this.notify();
   }
 
@@ -126,6 +263,50 @@ export class AutocompleteStats {
       byModelMap.set(r.model, entry);
     }
 
+    const allModels = new Set<string>([
+      ...byModelMap.keys(),
+      ...this.apiByModel.keys(),
+    ]);
+
+    const byModel: ModelStatsSummary[] = [...allModels]
+      .map((model) => {
+        const comp = byModelMap.get(model) ?? { shown: 0, good: 0 };
+        const api = this.apiByModel.get(model) ?? emptyApiCounters();
+        return {
+          model,
+          shown: comp.shown,
+          acceptanceRate: comp.shown === 0 ? 0 : comp.good / comp.shown,
+          requests: api.requests,
+          requestsSucceeded: api.requestsSucceeded,
+          requestsCancelled: api.requestsCancelled,
+          requestsErrored: api.requestsErrored,
+          requestsWithUsage: api.requestsWithUsage,
+          promptTokens: api.promptTokens,
+          completionTokens: api.completionTokens,
+          cachedPromptTokens: api.cachedPromptTokens,
+        };
+      })
+      .sort((a, b) => b.shown - a.shown || b.requests - a.requests);
+
+    const t = this.apiTotals;
+    const api: ApiUsageSummary = {
+      requests: t.requests,
+      requestsSucceeded: t.requestsSucceeded,
+      requestsCancelled: t.requestsCancelled,
+      requestsErrored: t.requestsErrored,
+      requestsWithUsage: t.requestsWithUsage,
+      promptTokens: t.promptTokens,
+      completionTokens: t.completionTokens,
+      totalTokens: t.promptTokens + t.completionTokens,
+      cachedPromptTokens: t.cachedPromptTokens,
+      meanPromptTokens:
+        t.requestsWithUsage === 0 ? 0 : t.promptTokens / t.requestsWithUsage,
+      meanCompletionTokens:
+        t.requestsWithUsage === 0
+          ? 0
+          : t.completionTokens / t.requestsWithUsage,
+    };
+
     return {
       shown,
       accepted,
@@ -140,13 +321,8 @@ export class AutocompleteStats {
         shown === 0
           ? 0
           : this.records.reduce((sum, r) => sum + r.numLines, 0) / shown,
-      byModel: [...byModelMap.entries()]
-        .map(([model, e]) => ({
-          model,
-          shown: e.shown,
-          acceptanceRate: e.shown === 0 ? 0 : e.good / e.shown,
-        }))
-        .sort((a, b) => b.shown - a.shown),
+      api,
+      byModel,
     };
   }
 }

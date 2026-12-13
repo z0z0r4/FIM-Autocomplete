@@ -15,6 +15,7 @@ import { renderChatMessage } from "../../util/messageContent.js";
 import { getRemoteModelInfo } from "../../util/ollamaHelper.js";
 import { extractBase64FromDataUrl } from "../../util/url.js";
 import { BaseLLM } from "../index.js";
+import { extractOllamaUsage } from "../utils/extractUsage.js";
 
 type OllamaChatMessage = {
   role: ChatMessageRole;
@@ -450,6 +451,10 @@ class Ollama extends BaseLLM implements ModelInstaller {
             if ("error" in j) {
               throw new Error(j.error);
             }
+            const ollamaUsage = extractOllamaUsage(j);
+            if (ollamaUsage) {
+              this.recordUsage(ollamaUsage);
+            }
             j.response ??= "";
             yield j.response;
           } catch (e) {
@@ -688,6 +693,10 @@ class Ollama extends BaseLLM implements ModelInstaller {
         if (chunk.trim() !== "") {
           try {
             const j = JSON.parse(chunk);
+            const ollamaUsage = extractOllamaUsage(j);
+            if (ollamaUsage) {
+              this.recordUsage(ollamaUsage);
+            }
             if ("response" in j) {
               yield j.response;
             } else if ("error" in j) {
