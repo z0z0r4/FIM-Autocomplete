@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
   item: {
     text: "",
-    tooltip: "" as string | undefined,
+    tooltip: undefined as { value: string; isTrusted?: boolean; supportThemeIcons?: boolean } | string | undefined,
     command: "",
     shown: false,
     show() {
@@ -17,6 +17,19 @@ const h = vi.hoisted(() => ({
 
 vi.mock("vscode", () => ({
   StatusBarAlignment: { Right: 2 },
+  MarkdownString: class {
+    value: string;
+    isTrusted?: boolean;
+    supportThemeIcons?: boolean;
+    constructor(value = "", supportThemeIcons = false) {
+      this.value = value;
+      this.supportThemeIcons = supportThemeIcons;
+    }
+    appendMarkdown(str: string) {
+      this.value += str;
+      return this;
+    }
+  },
   Disposable: class {
     constructor(private readonly onDispose: () => void) {}
     dispose() {
@@ -50,100 +63,90 @@ const outcome = (overrides: Partial<AutocompleteOutcome> = {}) =>
     time: 1000,
     numLines: 2,
     cacheHit: false,
-    modelProvider: "ollama",
-    modelName: "mellum",
+    modelProvider: "deepseek",
+    modelName: "deepseek-coder",
     ...overrides,
   }) as AutocompleteOutcome;
 
-describe("status bar completion stats", () => {
+const tooltipText = (): string => {
+  const t = h.item.tooltip;
+  return typeof t === "string" ? t : (t?.value ?? "");
+};
+
+describe("status bar API stats & hover card", () => {
   let stats: AutocompleteStats;
   let unbind: { dispose: () => void };
 
   beforeEach(() => {
     h.item.text = "";
-    h.item.tooltip = "";
+    h.item.tooltip = undefined;
     h.settings = { enabled: true };
-    // Not cleared: the module registers its config listener exactly once, on
-    // the first setupStatusBar call, so dropping it would leave later tests
-    // with nothing to fire.
     stats = new AutocompleteStats();
     setupStatusBar(StatusBarStatus.Enabled, false);
     unbind = bindStatusBarStats(stats);
   });
 
-  it("shows a plain label until something has been recorded", () => {
+  it("shows a plain label until an API request has been recorded", () => {
     expect(h.item.text).toBe("$(check) FIM");
+    expect(tooltipText()).toContain("No API requests yet this session.");
   });
 
-  it("appends shown/accepted/acceptance/cache as completions resolve", () => {
-    stats.record(outcome(), "accepted");
-    expect(h.item.text).toBe("$(check) FIM 1/1/100%/0%");
-
-    stats.record(outcome(), "rejected");
-    expect(h.item.text).toBe("$(check) FIM 2/1/50%/0%");
-
-    stats.record(outcome({ cacheHit: true }), "accepted");
-    expect(h.item.text).toBe("$(check) FIM 3/2/67%/33%");
-  });
-
-  it("counts a partial accept toward the rate but not the accepted column", () => {
-    stats.record(outcome(), "partial");
-    expect(h.item.text).toBe("$(check) FIM 1/0/100%/0%");
-  });
-
-  it("repaints without disturbing the spinner", () => {
-    setupStatusBar(undefined, true);
-    stats.record(outcome(), "accepted");
-    expect(h.item.text).toBe("$(loading~spin) FIM 1/1/100%/0%");
-  });
-
-  it("keeps the state icon when the tally changes", () => {
-    setupStatusBar(StatusBarStatus.Paused, false);
-    stats.record(outcome(), "accepted");
-    expect(h.item.text).toBe("$(debug-pause) FIM 1/1/100%/0%");
-  });
-
-  it("puts latency and length in the tooltip", () => {
-    stats.record(outcome({ time: 1500, numLines: 3 }), "accepted");
-    expect(h.item.tooltip).toContain("Autocomplete is enabled");
-    expect(h.item.tooltip).toContain("1 shown, 1 accepted in full");
-    expect(h.item.tooltip).toContain("1500ms median (uncached)");
-    expect(h.item.tooltip).toContain("3.0 line(s) each");
-  });
-
-  it("hides the tally when showStatsInStatusBar is off", () => {
-    stats.record(outcome(), "accepted");
-    expect(h.item.text).toBe("$(check) FIM 1/1/100%/0%");
-
-    h.settings.showStatsInStatusBar = false;
-    for (const listener of h.configListeners) {
-      listener({ affectsConfiguration: () => true });
-    }
-
-    expect(h.item.text).toBe("$(check) FIM");
-    expect(h.item.tooltip).toBe("Autocomplete is enabled");
-  });
-
-  it("defaults to on when the setting is unset", () => {
-    expect(h.settings.showStatsInStatusBar).toBeUndefined();
-    stats.record(outcome(), "accepted");
-    expect(h.item.text).toBe("$(check) FIM 1/1/100%/0%");
-  });
-
-  it("stops listening once unbound", () => {
-    unbind.dispose();
-    stats.record(outcome(), "accepted");
-    expect(h.item.text).toBe("$(check) FIM");
-  });
-
-  it("shows API requests and server-reported tokens in the tooltip without expanding the label", () => {
+  it("shows compact tokens and API prompt cache hit rate in the status bar", () => {
     stats.recordApiRequest({
       model: "deepseek/deepseek-coder",
       status: "success",
       usage: {
-        promptTokens: 1200,
-        completionTokens: 100,
-        promptTokensDetails: { cachedTokens: 400 },
+        promptTokens: 4632,
+        completionTokens: 43,
+        promptTokensDetails: { cachedTokens: 384 },
+      },
+    });
+    expect(h.item.text).toBe("$(check) FIM 4.7k · 8%");
+  });
+
+  it("falls back to request count in the status bar when provider reports no usage", () => {
+    stats.recordApiRequest({
+      model: "ollama/mellum",
+      status: "success",
+    });
+    expect(h.item.text).toBe("$(check) FIM 1 req");
+    expect(tooltipText()).toContain("Not reported by provider");
+    expect(tooltipText()).not.toContain("Prompt Cache");
+  });
+
+  it("repaints without disturbing the spinner", () => {
+    setupStatusBar(undefined, true);
+    stats.recordApiRequest({
+      model: "deepseek/deepseek-coder",
+      status: "success",
+      usage: {
+        promptTokens: 1000,
+        completionTokens: 50,
+        promptTokensDetails: { cachedTokens: 500 },
+      },
+    });
+    expect(h.item.text).toBe("$(loading~spin) FIM 1.1k · 50%");
+  });
+
+  it("keeps the state icon when the tally changes", () => {
+    setupStatusBar(StatusBarStatus.Paused, false);
+    stats.recordApiRequest({
+      model: "deepseek/deepseek-coder",
+      status: "success",
+      usage: { promptTokens: 1000, completionTokens: 0 },
+    });
+    expect(h.item.text).toBe("$(debug-pause) FIM 1.0k · 0%");
+  });
+
+  it("renders a Copilot-style Markdown hover card with API usage, prompt cache, latency, and actions", () => {
+    stats.record(outcome({ time: 1201 }), "accepted");
+    stats.recordApiRequest({
+      model: "deepseek/deepseek-coder",
+      status: "success",
+      usage: {
+        promptTokens: 4632,
+        completionTokens: 43,
+        promptTokensDetails: { cachedTokens: 384 },
       },
     });
     stats.recordApiRequest({
@@ -151,24 +154,50 @@ describe("status bar completion stats", () => {
       status: "cancelled",
     });
 
-    expect(h.item.text).toBe("$(check) FIM");
-    expect(h.item.tooltip).toContain(
-      "2 API request(s) (1 ok, 1 cancelled, 0 err)",
-    );
-    expect(h.item.tooltip).toContain(
-      "1.3k tokens (1.2k in, 100 out; 400 cached) [1/2]",
-    );
+    const md = h.item.tooltip as any;
+    expect(md.isTrusted).toBe(true);
+    expect(md.supportThemeIcons).toBe(true);
+    expect(md.value).toContain("**FIM Autocomplete** · $(check) Enabled");
+    expect(md.value).toContain("*(from 1/2 req)*");
+    expect(md.value).toContain("**4,675** *(4,632 in / 43 out)*");
+    expect(md.value).toContain("**8%** *(384 cached)*");
+    expect(md.value).toContain("**2** *(1 ok · 1 cancelled · 0 err)*");
+    expect(md.value).toContain("**1201ms** p50");
+    expect(md.value).toContain("command:fim.showStats");
+    expect(md.value).toContain("command:fim.toggleStatusBarStats");
+    expect(md.value).toContain("command:fim.openConfigMenu");
   });
 
-  it("omits token line in tooltip when provider reports no usage", () => {
+  it("hides numbers from the status bar when showStatsInStatusBar is off, while keeping the hover card", () => {
     stats.recordApiRequest({
-      model: "ollama/mellum",
+      model: "deepseek/deepseek-coder",
       status: "success",
+      usage: {
+        promptTokens: 1000,
+        completionTokens: 100,
+        promptTokensDetails: { cachedTokens: 200 },
+      },
     });
+    expect(h.item.text).toBe("$(check) FIM 1.1k · 20%");
 
-    expect(h.item.tooltip).toContain(
-      "1 API request(s) (1 ok, 0 cancelled, 0 err)",
-    );
-    expect(h.item.tooltip).not.toContain("tokens");
+    h.settings.showStatsInStatusBar = false;
+    for (const listener of h.configListeners) {
+      listener({ affectsConfiguration: () => true });
+    }
+
+    expect(h.item.text).toBe("$(check) FIM");
+    expect(tooltipText()).toContain("**1,100** *(1,000 in / 100 out)*");
+    expect(tooltipText()).toContain("**20%** *(200 cached)*");
+    expect(tooltipText()).toContain("Show Bar Stats");
+  });
+
+  it("stops listening once unbound", () => {
+    unbind.dispose();
+    stats.recordApiRequest({
+      model: "deepseek/deepseek-coder",
+      status: "success",
+      usage: { promptTokens: 500, completionTokens: 50 },
+    });
+    expect(h.item.text).toBe("$(check) FIM");
   });
 });

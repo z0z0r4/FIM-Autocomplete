@@ -122,6 +122,16 @@ export function registerAllCommands(
     [ns("showStats")]: () =>
       provider.logger.showStats(provider.stats.summarize()),
 
+    [ns("toggleStatusBarStats")]: () => {
+      const c = vscode.workspace.getConfiguration(EXTENSION_NAME);
+      const current = c.get<boolean>("showStatsInStatusBar") ?? true;
+      void c.update(
+        "showStatsInStatusBar",
+        !current,
+        vscode.ConfigurationTarget.Global,
+      );
+    },
+
     [ns("selectModel")]: () => selectModel(),
 
     [ns("openTutorial")]: () => openTutorial(context),
@@ -131,8 +141,16 @@ export function registerAllCommands(
 
       const model = await config.getModel();
       const autocompleteStatus = getStatusBarStatus();
+      const barStatsShown =
+        vscode.workspace
+          .getConfiguration(EXTENSION_NAME)
+          .get<boolean>("showStatsInStatusBar") ?? true;
 
       const modelLabel = "$(server) Select model…";
+      const statsLabel = "$(graph) Show API & completion stats";
+      const toggleBarStatsLabel = barStatsShown
+        ? "$(eye-closed) Hide stats in status bar"
+        : "$(eye) Show stats in status bar";
       const settingsLabel = "$(gear) Open settings";
       const tutorialLabel = "$(book) Open tutorial";
       quickPick.items = [
@@ -148,6 +166,17 @@ export function registerAllCommands(
               ? StatusBarStatus.Disabled
               : StatusBarStatus.Enabled,
           ),
+        },
+        { label: "", kind: vscode.QuickPickItemKind.Separator },
+        {
+          label: statsLabel,
+          detail: "API requests, tokens and prompt cache hit rate",
+        },
+        {
+          label: toggleBarStatsLabel,
+          detail: barStatsShown
+            ? "Keep status bar minimal (icon + FIM only)"
+            : "Show tokens & prompt cache hit rate in status bar",
         },
         { label: "", kind: vscode.QuickPickItemKind.Separator },
         {
@@ -167,6 +196,16 @@ export function registerAllCommands(
 
         if (label === modelLabel) {
           void selectModel();
+          return;
+        }
+
+        if (label === statsLabel) {
+          provider.logger.showStats(provider.stats.summarize());
+          return;
+        }
+
+        if (label === toggleBarStatsLabel) {
+          void vscode.commands.executeCommand(ns("toggleStatusBarStats"));
           return;
         }
 

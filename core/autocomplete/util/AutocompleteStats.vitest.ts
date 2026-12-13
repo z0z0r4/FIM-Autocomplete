@@ -129,6 +129,7 @@ describe("AutocompleteStats", () => {
       completionTokens: 150,
       totalTokens: 1750,
       cachedPromptTokens: 400,
+      promptCacheHitRate: 0.25,
       meanPromptTokens: 800,
       meanCompletionTokens: 75,
     });
@@ -144,6 +145,7 @@ describe("AutocompleteStats", () => {
       promptTokens: 1600,
       completionTokens: 150,
       cachedPromptTokens: 400,
+      promptCacheHitRate: 0.25,
     });
   });
 

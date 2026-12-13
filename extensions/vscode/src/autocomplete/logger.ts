@@ -118,48 +118,30 @@ export class AutocompleteLogger {
     const fmtInt = (n: number) => Math.round(n).toLocaleString("en-US");
     const { api } = summary;
 
-    if (summary.shown === 0 && api.requests === 0) {
+    if (api.requests === 0 && summary.shown === 0) {
       channel.appendLine(
-        "No completions recorded yet this session. Numbers appear once suggestions have been shown and accepted or dismissed.",
+        "No API requests recorded yet this session. Numbers appear once autocomplete calls the model.",
       );
       channel.show(true);
       return;
     }
 
-    const lines = [
-      summary.shown > 0
-        ? `--- completion stats (this session, last ${summary.shown}) ---`
-        : "--- completion stats (this session) ---",
-    ];
-    if (summary.shown > 0) {
-      lines.push(
-        `shown        ${summary.shown}`,
-        `accepted     ${summary.accepted} in full, ${summary.partial} in part`,
-        `dismissed    ${summary.rejected}`,
-        `acceptance   ${pct(summary.acceptanceRate)}`,
-        `cache hits   ${pct(summary.cacheHitRate)}`,
-        `latency      p50 ${summary.latencyP50}ms, p90 ${summary.latencyP90}ms (uncached)`,
-        `mean length  ${summary.meanLines.toFixed(1)} line(s)`,
-      );
-    } else {
-      lines.push("shown        0");
-    }
+    const lines = ["--- FIM API stats (this session) ---"];
 
     if (api.requests > 0) {
       lines.push(
         `api requests ${api.requests} (${api.requestsSucceeded} ok, ${api.requestsCancelled} cancelled, ${api.requestsErrored} error)`,
       );
       if (api.requestsWithUsage > 0) {
-        const cachedPart =
-          api.cachedPromptTokens > 0
-            ? `; ${fmtInt(api.cachedPromptTokens)} cached`
-            : "";
         const coveragePart =
           api.requestsWithUsage < api.requests
             ? ` [from ${api.requestsWithUsage}/${api.requests} requests]`
             : "";
         lines.push(
-          `tokens       ${fmtInt(api.totalTokens)} total (${fmtInt(api.promptTokens)} in, ${fmtInt(api.completionTokens)} out${cachedPart})${coveragePart}`,
+          `tokens       ${fmtInt(api.totalTokens)} total (${fmtInt(api.promptTokens)} in, ${fmtInt(api.completionTokens)} out)${coveragePart}`,
+        );
+        lines.push(
+          `prompt cache ${pct(api.promptCacheHitRate)} (${fmtInt(api.cachedPromptTokens)} cached)`,
         );
         lines.push(
           `mean tokens  ${fmtInt(api.meanPromptTokens)} in, ${fmtInt(api.meanCompletionTokens)} out (per reported request)`,
@@ -167,26 +149,46 @@ export class AutocompleteLogger {
       } else {
         lines.push("tokens       not reported by provider");
       }
+    } else {
+      lines.push("api requests 0");
+    }
+
+    if (summary.latencyP50 > 0) {
+      lines.push(
+        `latency      p50 ${summary.latencyP50}ms, p90 ${summary.latencyP90}ms (uncached)`,
+      );
+    }
+
+    if (summary.shown > 0) {
+      lines.push(
+        "",
+        `--- completion stats (last ${summary.shown}) ---`,
+        `shown        ${summary.shown}`,
+        `accepted     ${summary.accepted} in full, ${summary.partial} in part`,
+        `dismissed    ${summary.rejected}`,
+        `acceptance   ${pct(summary.acceptanceRate)}`,
+        `cache hits   ${pct(summary.cacheHitRate)}`,
+        `mean length  ${summary.meanLines.toFixed(1)} line(s)`,
+      );
     }
 
     if (summary.byModel.length > 1) {
-      lines.push("by model");
+      lines.push("", "by model");
       for (const m of summary.byModel) {
-        const parts = [`${m.shown} shown, ${pct(m.acceptanceRate)} accepted`];
-        if (m.requests > 0) {
+        const parts = [
+          `${m.requests} req (${m.requestsSucceeded} ok, ${m.requestsCancelled} cancelled, ${m.requestsErrored} err)`,
+        ];
+        if (m.requestsWithUsage > 0) {
+          const total = m.promptTokens + m.completionTokens;
           parts.push(
-            `${m.requests} req (${m.requestsSucceeded} ok, ${m.requestsCancelled} cancelled, ${m.requestsErrored} err)`,
+            `${fmtInt(total)} tokens (${fmtInt(m.promptTokens)} in, ${fmtInt(m.completionTokens)} out)`,
           );
-          if (m.requestsWithUsage > 0) {
-            const total = m.promptTokens + m.completionTokens;
-            const cachedPart =
-              m.cachedPromptTokens > 0
-                ? `, ${fmtInt(m.cachedPromptTokens)} cached`
-                : "";
-            parts.push(
-              `${fmtInt(total)} tokens (${fmtInt(m.promptTokens)} in, ${fmtInt(m.completionTokens)} out${cachedPart})`,
-            );
-          }
+          parts.push(
+            `prompt cache ${pct(m.promptCacheHitRate)} (${fmtInt(m.cachedPromptTokens)} cached)`,
+          );
+        }
+        if (m.shown > 0) {
+          parts.push(`${m.shown} shown, ${pct(m.acceptanceRate)} accepted`);
         }
         lines.push(`  ${m.model}: ${parts.join(" | ")}`);
       }

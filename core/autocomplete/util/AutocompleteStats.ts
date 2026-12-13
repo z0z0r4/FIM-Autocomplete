@@ -83,6 +83,8 @@ export interface ApiUsageSummary {
   completionTokens: number;
   totalTokens: number;
   cachedPromptTokens: number;
+  /** Share of prompt tokens served from provider prompt cache (0..1). */
+  promptCacheHitRate: number;
   meanPromptTokens: number;
   meanCompletionTokens: number;
 }
@@ -99,6 +101,7 @@ export interface ModelStatsSummary {
   promptTokens: number;
   completionTokens: number;
   cachedPromptTokens: number;
+  promptCacheHitRate: number;
 }
 
 export interface AutocompleteStatsSummary {
@@ -284,9 +287,13 @@ export class AutocompleteStats {
           promptTokens: api.promptTokens,
           completionTokens: api.completionTokens,
           cachedPromptTokens: api.cachedPromptTokens,
+          promptCacheHitRate:
+            api.promptTokens === 0
+              ? 0
+              : api.cachedPromptTokens / api.promptTokens,
         };
       })
-      .sort((a, b) => b.shown - a.shown || b.requests - a.requests);
+      .sort((a, b) => b.requests - a.requests || b.shown - a.shown);
 
     const t = this.apiTotals;
     const api: ApiUsageSummary = {
@@ -299,6 +306,8 @@ export class AutocompleteStats {
       completionTokens: t.completionTokens,
       totalTokens: t.promptTokens + t.completionTokens,
       cachedPromptTokens: t.cachedPromptTokens,
+      promptCacheHitRate:
+        t.promptTokens === 0 ? 0 : t.cachedPromptTokens / t.promptTokens,
       meanPromptTokens:
         t.requestsWithUsage === 0 ? 0 : t.promptTokens / t.requestsWithUsage,
       meanCompletionTokens:

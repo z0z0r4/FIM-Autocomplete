@@ -60,19 +60,20 @@ const statusBarItemText = (
   }
 };
 
-const statusBarItemTooltip = (status: StatusBarStatus | undefined) => {
+const statusBadge = (status: StatusBarStatus | undefined): string => {
   switch (status) {
+    case StatusBarStatus.Enabled:
+      return "$(check) Enabled";
+    case StatusBarStatus.Paused:
+      return "$(debug-pause) Paused";
     case undefined:
     case StatusBarStatus.Disabled:
-      return "Click to enable autocomplete";
-    case StatusBarStatus.Enabled:
-      return "Autocomplete is enabled";
-    case StatusBarStatus.Paused:
-      return "Autocomplete is paused";
+      return "$(circle-slash) Disabled";
   }
 };
 
 const pct = (n: number) => `${Math.round(n * 100)}%`;
+const fmtInt = (n: number) => Math.round(n).toLocaleString("en-US");
 
 const formatCompactTokens = (n: number): string => {
   if (n >= 1_000_000) {
@@ -93,71 +94,96 @@ const statsEnabled = () =>
     .get<boolean>("showStatsInStatusBar") ?? true;
 
 /**
- * The counters appended to the label: shown / accepted / acceptance / cache.
+ * Compact API usage appended to the status bar label:
+ *   `<tokens> · <prompt cache hit rate>` (or `<N> req` if provider reports no usage).
  *
- * Empty until something has actually been recorded, so a fresh window shows a
- * plain `FIM` rather than a row of zeroes.
+ * Hidden when `fim.showStatsInStatusBar` is false so the item stays a minimal
+ * `$(check) FIM`.
  */
 const statsText = (): string => {
   if (!statsSource || !statsEnabled()) {
     return "";
   }
-  const summary = statsSource();
-  if (summary.shown === 0) {
+  const { api } = statsSource();
+  if (api.requests === 0) {
     return "";
   }
-  return ` ${summary.shown}/${summary.accepted}/${pct(
-    summary.acceptanceRate,
-  )}/${pct(summary.cacheHitRate)}`;
+  if (api.requestsWithUsage > 0) {
+    return ` ${formatCompactTokens(api.totalTokens)} · ${pct(api.promptCacheHitRate)}`;
+  }
+  return ` ${api.requests} req`;
 };
 
 /**
- * The numbers that do not fit in the label, on hover.
+ * Rich hover card modeled after Copilot's status bar popover.
  *
- * A plain string rather than a MarkdownString: VS Code renders the newlines,
- * and a Markdown tooltip would need every value escaped for the sake of
- * formatting nobody asked for.
+ * Always shown on hover even when `fim.showStatsInStatusBar` is off, so users
+ * can keep the status bar minimal (`$(check) FIM`) while still inspecting API
+ * consumption and prompt cache hit rate on hover.
  */
-const statsTooltip = (): string => {
-  if (!statsSource || !statsEnabled()) {
-    return "";
-  }
-  const summary = statsSource();
-  const { api } = summary;
-  if (summary.shown === 0 && api.requests === 0) {
-    return "";
-  }
-  const lines = [""];
-  if (summary.shown > 0) {
-    lines.push(
-      `${summary.shown} shown, ${summary.accepted} accepted in full, ${summary.partial} in part, ${summary.rejected} dismissed`,
-      `${pct(summary.acceptanceRate)} acceptance, ${pct(summary.cacheHitRate)} from cache`,
-      `${summary.latencyP50}ms median (uncached), ${summary.meanLines.toFixed(1)} line(s) each`,
-    );
-  }
-  if (api.requests > 0) {
-    lines.push(
-      `${api.requests} API request(s) (${api.requestsSucceeded} ok, ${api.requestsCancelled} cancelled, ${api.requestsErrored} err)`,
-    );
+const buildStatusBarTooltip = (
+  status: StatusBarStatus | undefined,
+): vscode.MarkdownString => {
+  const md = new vscode.MarkdownString("", true);
+  md.isTrusted = true;
+  md.supportThemeIcons = true;
+
+  const lines: string[] = [
+    `**FIM Autocomplete** · ${statusBadge(status)}`,
+    "",
+    "---",
+    "",
+  ];
+
+  const summary = statsSource?.();
+  const api = summary?.api;
+
+  if (!api || api.requests === 0) {
+    lines.push("*No API requests yet this session.*");
+  } else {
+    const coverageNote =
+      api.requestsWithUsage > 0 && api.requestsWithUsage < api.requests
+        ? ` *(from ${api.requestsWithUsage}/${api.requests} req)*`
+        : "";
+    lines.push(`**API Usage** *(this session)*${coverageNote}`, "");
+    lines.push("| Metric | Value |");
+    lines.push("| :--- | ---: |");
+
     if (api.requestsWithUsage > 0) {
-      const cachedPart =
-        api.cachedPromptTokens > 0
-          ? `; ${formatCompactTokens(api.cachedPromptTokens)} cached`
-          : "";
-      const coveragePart =
-        api.requestsWithUsage < api.requests
-          ? ` [${api.requestsWithUsage}/${api.requests}]`
-          : "";
       lines.push(
-        `${formatCompactTokens(api.totalTokens)} tokens (${formatCompactTokens(api.promptTokens)} in, ${formatCompactTokens(api.completionTokens)} out${cachedPart})${coveragePart}`,
+        `| $(flame) Tokens | **${fmtInt(api.totalTokens)}** *(${fmtInt(api.promptTokens)} in / ${fmtInt(api.completionTokens)} out)* |`,
+      );
+      lines.push(
+        `| $(database) Prompt Cache | **${pct(api.promptCacheHitRate)}** *(${fmtInt(api.cachedPromptTokens)} cached)* |`,
+      );
+    } else {
+      lines.push("| $(flame) Tokens | *Not reported by provider* |");
+    }
+
+    lines.push(
+      `| $(pulse) Requests | **${api.requests}** *(${api.requestsSucceeded} ok · ${api.requestsCancelled} cancelled · ${api.requestsErrored} err)* |`,
+    );
+
+    if (summary && summary.latencyP50 > 0) {
+      lines.push(
+        `| $(dashboard) Latency | **${summary.latencyP50}ms** p50 · ${summary.latencyP90}ms p90 |`,
       );
     }
   }
+
+  const barStatsAction = statsEnabled()
+    ? `[$(eye-closed) Hide Bar Stats](command:${EXTENSION_NAME}.toggleStatusBarStats)`
+    : `[$(eye) Show Bar Stats](command:${EXTENSION_NAME}.toggleStatusBarStats)`;
+
   lines.push(
     "",
-    "Run FIM: Show Completion Stats for the full breakdown.",
+    "---",
+    "",
+    `[$(graph) Full Stats](command:${EXTENSION_NAME}.showStats) · ${barStatsAction} · [$(gear) Menu](command:${EXTENSION_NAME}.openConfigMenu)`,
   );
-  return lines.join("\n");
+
+  md.appendMarkdown(lines.join("\n"));
+  return md;
 };
 
 let statusBarStatus: StatusBarStatus | undefined = undefined;
@@ -181,8 +207,7 @@ function paintStatusBar() {
   }
   const { status, loading } = lastPaint;
   statusBarItem.text = statusBarItemText(status, loading) + statsText();
-  statusBarItem.tooltip =
-    (statusBarItemTooltip(status ?? statusBarStatus) ?? "") + statsTooltip();
+  statusBarItem.tooltip = buildStatusBarTooltip(status ?? statusBarStatus);
   statusBarItem.command = `${EXTENSION_NAME}.openConfigMenu`;
 }
 

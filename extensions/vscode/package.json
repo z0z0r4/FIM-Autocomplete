@@ -1,7 +1,7 @@
 {
   "name": "fim-autocomplete",
   "author": "Dennis Kruyt",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "repository": {
     "type": "git",
     "url": "https://github.com/dkruyt/FIM-Autocomplete.git"
@@ -351,7 +351,7 @@
         "fim.showStatsInStatusBar": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Show a running tally on the **FIM** status bar item: completions shown / accepted / acceptance rate / share served from cache. Hover it for latency and completion length. The counts live in memory for this window only and are never sent anywhere; `#fim.debug#` is a separate setting and is not required. The full breakdown, including a per-model split, is available from **FIM: Show Completion Stats**."
+          "markdownDescription": "Show live API token usage and prompt cache hit rate next to the **FIM** status bar item. Turn this off to keep the status bar minimal (icon + `FIM` only); hovering the status bar item still displays the full API usage card."
         },
         "fim.showWhateverWeHaveAtXMs": {
           "type": "number",
@@ -425,6 +425,11 @@
         "command": "fim.showStats",
         "category": "FIM",
         "title": "Show Completion Stats"
+      },
+      {
+        "command": "fim.toggleStatusBarStats",
+        "category": "FIM",
+        "title": "Toggle Stats in Status Bar"
       }
     ],
     "keybindings": [
