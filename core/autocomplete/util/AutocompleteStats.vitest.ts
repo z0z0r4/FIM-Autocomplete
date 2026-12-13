@@ -132,6 +132,8 @@ describe("AutocompleteStats", () => {
       promptCacheHitRate: 0.25,
       meanPromptTokens: 800,
       meanCompletionTokens: 75,
+      latencyP50: 0,
+      latencyP90: 0,
     });
     expect(s.byModel).toHaveLength(1);
     expect(s.byModel[0]).toMatchObject({

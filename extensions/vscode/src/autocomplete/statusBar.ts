@@ -164,9 +164,11 @@ const buildStatusBarTooltip = (
       `| $(pulse) Requests | **${api.requests}** *(${api.requestsSucceeded} ok · ${api.requestsCancelled} cancelled · ${api.requestsErrored} err)* |`,
     );
 
-    if (summary && summary.latencyP50 > 0) {
+    const latencyP50 = api.latencyP50 || summary?.latencyP50 || 0;
+    const latencyP90 = api.latencyP90 || summary?.latencyP90 || 0;
+    if (latencyP50 > 0) {
       lines.push(
-        `| $(dashboard) Latency | **${summary.latencyP50}ms** p50 · ${summary.latencyP90}ms p90 |`,
+        `| $(dashboard) Latency | **${latencyP50}ms** p50 · ${latencyP90}ms p90 |`,
       );
     }
   }

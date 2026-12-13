@@ -16,6 +16,8 @@ export interface ApiRequestRecord {
   status: ApiRequestStatus;
   /** Server-reported usage only; omit when the provider did not return usage. */
   usage?: Usage;
+  /** Wall-clock request duration in ms, when observed. */
+  latencyMs?: number;
 }
 
 interface CompletionRecord {
@@ -87,6 +89,8 @@ export interface ApiUsageSummary {
   promptCacheHitRate: number;
   meanPromptTokens: number;
   meanCompletionTokens: number;
+  latencyP50: number;
+  latencyP90: number;
 }
 
 export interface ModelStatsSummary {
@@ -142,6 +146,7 @@ export class AutocompleteStats {
   private records: CompletionRecord[] = [];
   private apiTotals: ApiCounters = emptyApiCounters();
   private apiByModel = new Map<string, ApiCounters>();
+  private apiLatencies: number[] = [];
   private listeners = new Set<() => void>();
 
   /**
@@ -188,6 +193,16 @@ export class AutocompleteStats {
       this.apiByModel.set(record.model, modelCounters);
     }
     addApiRecord(modelCounters, record);
+    if (
+      record.status === "success" &&
+      typeof record.latencyMs === "number" &&
+      record.latencyMs >= 0
+    ) {
+      this.apiLatencies.push(record.latencyMs);
+      if (this.apiLatencies.length > MAX_RECORDS) {
+        this.apiLatencies.shift();
+      }
+    }
     this.notify();
   }
 
@@ -199,6 +214,7 @@ export class AutocompleteStats {
     return {
       createInteractionLog: () => {
         let model = "";
+        let startedAt = Date.now();
         let recorded = false;
         return {
           logItem: (item) => {
@@ -208,6 +224,7 @@ export class AutocompleteStats {
               item.kind === "startChat"
             ) {
               model = `${item.provider}/${item.options.model}`;
+              startedAt = Date.now();
             } else if (
               !recorded &&
               (item.kind === "success" ||
@@ -221,6 +238,7 @@ export class AutocompleteStats {
                 model: model || "unknown",
                 status,
                 usage: item.usage,
+                latencyMs: Date.now() - startedAt,
               });
             }
           },
@@ -233,6 +251,7 @@ export class AutocompleteStats {
     this.records = [];
     this.apiTotals = emptyApiCounters();
     this.apiByModel.clear();
+    this.apiLatencies = [];
     this.notify();
   }
 
@@ -296,6 +315,7 @@ export class AutocompleteStats {
       .sort((a, b) => b.requests - a.requests || b.shown - a.shown);
 
     const t = this.apiTotals;
+    const sortedApiLatencies = [...this.apiLatencies].sort((a, b) => a - b);
     const api: ApiUsageSummary = {
       requests: t.requests,
       requestsSucceeded: t.requestsSucceeded,
@@ -314,6 +334,8 @@ export class AutocompleteStats {
         t.requestsWithUsage === 0
           ? 0
           : t.completionTokens / t.requestsWithUsage,
+      latencyP50: percentile(sortedApiLatencies, 50),
+      latencyP90: percentile(sortedApiLatencies, 90),
     };
 
     return {

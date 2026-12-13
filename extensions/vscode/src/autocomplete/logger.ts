@@ -153,24 +153,26 @@ export class AutocompleteLogger {
       lines.push("api requests 0");
     }
 
-    if (summary.latencyP50 > 0) {
+    const latencyP50 = api.latencyP50 || summary.latencyP50;
+    const latencyP90 = api.latencyP90 || summary.latencyP90;
+    if (latencyP50 > 0) {
       lines.push(
-        `latency      p50 ${summary.latencyP50}ms, p90 ${summary.latencyP90}ms (uncached)`,
+        `latency      p50 ${latencyP50}ms, p90 ${latencyP90}ms (uncached)`,
       );
     }
 
-    if (summary.shown > 0) {
-      lines.push(
-        "",
-        `--- completion stats (last ${summary.shown}) ---`,
-        `shown        ${summary.shown}`,
-        `accepted     ${summary.accepted} in full, ${summary.partial} in part`,
-        `dismissed    ${summary.rejected}`,
-        `acceptance   ${pct(summary.acceptanceRate)}`,
-        `cache hits   ${pct(summary.cacheHitRate)}`,
-        `mean length  ${summary.meanLines.toFixed(1)} line(s)`,
-      );
-    }
+    lines.push(
+      "",
+      summary.shown > 0
+        ? `--- completion stats (last ${summary.shown}) ---`
+        : "--- completion stats (this session) ---",
+      `shown        ${summary.shown}`,
+      `accepted     ${summary.accepted} in full, ${summary.partial} in part`,
+      `dismissed    ${summary.rejected}`,
+      `acceptance   ${pct(summary.acceptanceRate)}`,
+      `cache hits   ${pct(summary.cacheHitRate)}`,
+      `mean length  ${summary.meanLines.toFixed(1)} line(s)`,
+    );
 
     if (summary.byModel.length > 1) {
       lines.push("", "by model");
